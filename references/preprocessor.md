@@ -21,6 +21,7 @@ the mechanics and the traps.
 ```c
 #ifndef STRBUF_H
 #define STRBUF_H
+
 /* ... */
 #endif /* STRBUF_H */
 ```
@@ -44,11 +45,11 @@ the mechanics and the traps.
 ## 2. Object-like macros (constants)
 
 ```c
-#define STRBUF_MAX_CAPACITY ((size_t)1048576u)
-#define PARSER_MAX_DEPTH 16u
+#define STRBUF_MAX_CAPACITY ((size_t) 1048576u)
+#define PARSER_MAX_DEPTH    16u
 ```
 
-* Parenthesize any expression (`((size_t)64u)`), give constants a suffix
+* Parenthesize any expression (`((size_t) 64u)`), give constants a suffix
   that fixes their type.
 * Related integer constants: an `enum` gives names visible in the
   debugger and works in `switch` with `-Wswitch-enum`.
@@ -62,19 +63,19 @@ the mechanics and the traps.
 Every function-like macro must pass all of these:
 
 1. **Every parameter use is parenthesized**: `(x)` (MISRA 20.7; CERT
-   PRE01-C). Exception: operands of `#` and `##`.
+   PRE01-C rec.). Exception: operands of `#` and `##`.
 2. **The whole expansion is parenthesized** if it is an expression
-   (CERT PRE02-C).
+   (CERT PRE02-C rec.).
 3. **Each parameter is evaluated exactly once**, or the macro is
    documented as evaluating it several times and never given an argument
-   with side effects (CERT PRE31-C). `#define MAX(a, b) ((a) > (b) ? (a)
-   : (b))` evaluates the winner twice: `MAX(i++, j)` is a bug. Prefer a
-   static function for anything computational.
+   with side effects (CERT PRE31-C). A `MAX(a, b)` macro written as
+   `((a) > (b) ? (a) : (b))` evaluates the winner twice, so `MAX(i++, j)`
+   is a bug. Prefer a static function for anything computational.
 4. **No hidden references to caller variables**, except the documented
    `res` used by the `result.h` family.
 5. **No trailing semicolon in the definition**; the caller writes it.
 6. **Statement macros use `do { ... } while (0)`** (section 4).
-7. **No directives inside macro arguments** (`#if` inside `CHECK(...)`)
+7. **No directives inside macro arguments** (`#if` inside `REQUIRE (...)`)
    (CERT PRE32-C, MISRA 20.6): undefined in C90.
 8. **No empty arguments** (undefined in C90) and **no variadic macros**
    (C99).
@@ -92,18 +93,21 @@ in any code), and `{ ... }` alone breaks `if (x) MACRO(); else ...`
 because of the semicolon. `do { ... } while (0)` is a single statement
 that requires the semicolon.
 
-The `result.h` family (`RESULT_SET`, `FAIL`, `CHECK`, `CHECK_NULL`,
-`CALL`, `SUCCEED`) and `debug.h` (`ASSERT`, `ASSERT_ENTRY`, `ASSERT_EXIT`)
-are the only macros allowed to contain control flow (`goto cleanup`) or
-to refer to a caller variable (`res`). New macros must not jump, return,
-`break` or `continue` out of their expansion.
+The `result.h` macros are the only ones allowed to declare or refer to
+the caller's `res`, and three of them are the only macros allowed to
+transfer control: `LEAVE` and `LEAVE_RESULT` (`goto leave`) and
+`FUNCTION_LEAVE` (`return (res)`). The contract macros in `debug.h`
+contain an `if` that calls the failure handler, nothing more. No macro
+hides a condition the function decides on. New macros must not jump,
+return, `break` or `continue` out of their expansion.
 
 ## 5. Stringizing and token pasting
 
-* `#x` turns an argument into a string literal (used by `ASSERT`,
-  `EXPECT`); `a##b` glues tokens (used by `PORT_STATIC_ASSERT`).
+* `#x` turns an argument into a string literal (used by the contracts in
+  `debug.h` and the `EXPECT` family); `a##b` glues tokens (used by
+  `PORT_STATIC_ASSERT`).
 * Order of evaluation of several `#`/`##` in one replacement is
-  unspecified (6.8.3.3): never `#` and `##` on the same parameter
+  unspecified (6.8.3.2): never `#` and `##` on the same parameter
   (MISRA 20.11), and a parameter used with `#`/`##` that also needs macro
   expansion must go through an extra macro level (MISRA 20.12).
 * `##` must produce a valid token (undefined otherwise).
@@ -139,9 +143,9 @@ C90 has no `_Static_assert`. `port.h` provides:
 
 ```c
 #define PORT_STATIC_ASSERT(name, cond) \
-  typedef char port_static_assert_##name[(cond) ? 1 : -1]
+        typedef char port_static_assert_ ## name[(cond) ? 1 : -1]
 
-PORT_STATIC_ASSERT(header_is_8_bytes, sizeof(wire_header_t) == 8u);
+PORT_STATIC_ASSERT (header_is_8_bytes, sizeof(wire_header_t) == 8u);
 ```
 
 A false condition declares an array of size -1, which every C90 compiler
@@ -151,7 +155,7 @@ must reject. Use at file scope; `name` must be unique in the file. In
 ```c
 #if CHAR_BIT != 8
 #error "this module needs 8-bit bytes"
-#endif
+#endif /* if CHAR_BIT != 8 */
 ```
 
 ## 8. Undefined or not C90 (quick list)
@@ -162,7 +166,7 @@ must reject. Use at file scope; `name` must be unique in the file. In
 | Empty macro argument `M(,x)` | undefined in C90 (legal in C99) |
 | Directive inside macro arguments | undefined |
 | `##` producing an invalid token | undefined |
-| `__VA_ARGS__`, `#__VA_OPT__` | C99, C23 |
+| `__VA_ARGS__`, `__VA_OPT__` | C99, C23 |
 | `_Pragma`, `#pragma once`, `#warning`, `#elifdef`, `#embed`, `__has_include` | not C90 |
 | `__func__`, `__STDC_VERSION__` (absent under strict C90) | not C90 |
 | `//` comments, also inside `#if 0` blocks | not C90 (still tokenized) |

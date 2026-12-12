@@ -82,20 +82,38 @@ removing it from the source.
 |---|---|
 | MSVC | `/W4 /WX /Za` (C mode; `/Za` disables extensions, deprecated in newer versions; no C90 mode, so GCC/Clang stay the C90 authority) |
 | IBM XL C / z/OS XL C | `LANGLVL(ANSI)` (z/OS) or `-qlanglvl=stdc89`; check `-qinfo=all` |
-| TinyCC | `tcc -std=c90 -Wall -Werror` (loose; a second-opinion compiler) |
+| TinyCC | `tcc -Wall -Werror` (no strict C90 mode; a second-opinion compiler) |
 | cproc / chibicc / lcc / pcc | Small independent compilers; good "does it really compile elsewhere" checks |
 | Embedded (IAR, Keil, TI, SDCC, cc65) | Enable strict ANSI/ISO mode and the highest warning level; 16-bit `int` targets fail `port.h`'s `int` >= 32 bits check by design; after reviewing a module for 16-bit `int` (`portability.md` section 2), build it with `-DPORT_ALLOW_16BIT_INT` |
 
 ## 5. The checker scripts
 
-`scripts/c90check.sh [-I dir]... [-D MACRO]... [--profile language] files...`
+`scripts/c90check.sh [-I dir]... [-D MACRO]... [--profile language] [--allow-heap] files...`
 1. Compiles every `.c` with each available compiler (gcc, clang) in strict
    C90 mode with the full warning set, in `BUILD_DEBUG` and
    `BUILD_RELEASE` (`-fsyntax-only`).
 2. Runs `scripts/c90lint.py` over all files.
 3. Runs `cppcheck` when installed (`pip install cppcheck` works where no
    package manager does), with the house-style conflicts suppressed.
+4. In the house profile, runs `c90format.sh --check` when `uncrustify` is
+   installed: any file the formatter would change fails.
 Exit status 0 means no errors from any of them.
+
+`scripts/c90format.sh [--check] files...` formats with
+`assets/uncrustify.cfg`, Manny's Uncrustify configuration (written for
+Uncrustify 0.82.0; other versions may format slightly differently). The
+binary comes from `$UNCRUSTIFY` or `PATH`. Install: `brew install
+uncrustify` (macOS), `apt install uncrustify` (Debian/Ubuntu), or build
+from source (`git clone --branch uncrustify-0.82.0
+https://github.com/uncrustify/uncrustify.git`, then `cmake` and `make`).
+The configuration has two changes from Manny's original:
+
+* `nl_end_of_file = force` with `nl_end_of_file_min = 1`: the original
+  removed the final newline, which is undefined behavior for a C90 source
+  file.
+* `align_assign_span = 1` and `align_var_def_span = 1`: alignment of `=`
+  and of declarations reaches only consecutive lines, never across a
+  blank line.
 
 `scripts/c90lint.py` checks what compilers don't. Rules:
 
@@ -132,7 +150,7 @@ Exit status 0 means no errors from any of them.
 | L031 | lowercase `l` suffix |
 | L032 | header without include guard |
 | L033 | `(void **)&p` |
-| L034 | `goto` to anything but a forward `cleanup`; extra labels (house) |
+| L034 | hand-written `goto` (use `LEAVE`/`LEAVE_RESULT`); a target other than a forward `leave`; extra labels (house) |
 | L035 | assignment inside an `if`/`while` condition |
 | L036 | direct recursion (warning) |
 | L037 | ignored `result_t` return value |

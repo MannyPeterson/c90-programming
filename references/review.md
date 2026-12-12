@@ -21,7 +21,8 @@ checklist, the severity scale and the report format.
    assumptions at the top of the report.
 2. **Run the tools** when the files are available:
    `scripts/c90check.sh [-I dir] files...` (strict C90 compile with gcc
-   and clang in both build modes, `c90lint.py`, `cppcheck`). For code that
+   and clang in both build modes, `c90lint.py`, `cppcheck`, and for house
+   code the Uncrustify layout check). For code that
    builds into a program with tests, also build and run the tests under
    AddressSanitizer/UBSan (`make check`) or valgrind. Tool output is
    evidence, not the review: every tool finding is confirmed by reading
@@ -127,18 +128,21 @@ config file").
 - [ ] Implementation-defined dependencies stated in `port.h`.
 
 ### G. House style (house code only)
-- [ ] 2-space indentation, no tabs, braces on the same line, braces on
-      every body, `} else {`.
+- [ ] Layout matches `assets/uncrustify.cfg` (`c90format.sh --check`
+      reports nothing): 2-space indentation, no tabs, braces on the same
+      line, braces on every body and `case`, space before call
+      parentheses, `return (x);`.
 - [ ] Every function returns `result_t` (except the listed exceptions);
       `FUNCTION_ENTER` first; all variables declared and initialized at
-      the top; single `FUNCTION_EXIT`; `goto` only to `cleanup`.
-- [ ] Inputs before outputs; produced objects through double pointers;
-      `const` on read-only inputs.
+      the top; single `FUNCTION_LEAVE`; `goto` only to `leave`.
+- [ ] Inputs before outputs; produced objects through double pointers,
+      scalar results through single pointers; `const` on read-only inputs.
 - [ ] Naming: lower snake case; public functions prefixed with the module
       name, static functions not; macros UPPERCASE.
 - [ ] Macros follow the hygiene rules.
-- [ ] Entry and exit assertions for invariants; `CHECK`s for everything
-      that can happen at run time.
+- [ ] `REQUIRE`/`ENSURE`/`INVARIANT`/`ASSERT`/`UNREACHABLE()` for
+      contracts; explicit `if` checks with `LEAVE` for everything that
+      can happen at run time.
 - [ ] Every loop bounded; no recursion; every `switch` has `default`.
 - [ ] Headers guarded, self-contained, opaque types where possible.
 
@@ -231,12 +235,16 @@ house style:
 
 ## 6. Common false alarms (don't report these)
 
-* `(void)memcpy(...)`/`(void)fprintf(...)`: deliberate, visible discards.
-* `CHECK`/`CALL` macros containing `goto cleanup`: sanctioned.
+* `(void) memcpy (...)`, `(void) fprintf (...)`: deliberate, visible
+  discards.
+* `LEAVE`/`LEAVE_RESULT` containing `goto leave`: sanctioned.
+* `LEAVE (RESULT_OK);` directly before `leave:`: a deliberate jump to
+  the next line that sets success.
 * `do { ... } while (0)` in macros: invariant condition is intended.
 * `char` vs `unsigned char` when the value is only copied, never
   compared or classified.
 * `mem.c` calling `malloc`/`free`: it is the one module that may.
-* cppcheck `variableScope` / `unreadVariable` on top-of-function
-  initialized declarations: house rule.
+* cppcheck `variableScope`, `unreadVariable` or
+  `redundantInitialization` on top-of-function initialized declarations:
+  house rule.
 * Struct return by value of `result_t`: house design.

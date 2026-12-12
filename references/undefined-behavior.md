@@ -37,7 +37,7 @@ MISRA C:2012 rule numbers, ISO/IEC TS 17961 rule tags in brackets.
 | Character outside the source character set outside comments/strings (5.2.1) | ASCII-only source files; no `$`, `@`, backquote in code |
 | Unmatched `'` or `"` on a logical line (6.1) | Compiler catches it |
 | `/*`, `'`, `"`, `\` inside a `<...>` header name, or `'`, `\`, `/*` inside a `"..."` header name (6.1.7) | Plain file names only (MISRA 20.2) |
-| `defined` produced by macro expansion inside `#if` (6.8.1) | Write `defined(X)` literally (MISRA 20.8, 20.9) |
+| `defined` produced by macro expansion inside `#if` (6.8.1) | Write `defined(X)` literally, never inside a macro body (MISRA 1.3) |
 | `#include` that does not match `<...>` or `"..."` after expansion (6.8.2) | Never compute header names (MISRA 20.3) |
 | A macro argument with no tokens (6.8.3) | Never pass an empty argument |
 | Directive-like tokens inside macro arguments (6.8.3) | No `#if` inside a macro call (CERT PRE32-C, MISRA 20.6) |
@@ -83,7 +83,7 @@ MISRA C:2012 rule numbers, ISO/IEC TS 17961 rule tags in brackets.
 | Left shift of a signed value: C90 makes bitwise operations on signed integers implementation-defined, and a result out of range is undefined (6.3); C99 made shifting a negative value undefined outright | Shift unsigned operands only (MISRA 10.1) |
 | Conversion of a value that cannot be represented when the target is a floating type, or float to integer out of range (6.2.1.3, 6.2.1.4) | Range-check before converting (CERT FLP34-C, FLP36-C) |
 | Integer to shorter *signed* type that cannot hold the value: implementation-defined, not UB, but treat it the same (6.2.1.2) | Range-check before narrowing (CERT INT31-C, MISRA 10.3) |
-| `atoi`/`atol`/`atof` on a value that does not fit (7.10.1) | Banned; use `strtol`/`strtoul`/`strtod` with full error checks (CERT ERR34-C, MISRA 21.7) |
+| `atoi`/`atol`/`atof` on a value that does not fit (7.10.1) | Banned; use `strtol`/`strtoul`/`strtod` with full error checks (CERT ERR34-C wiki, MISRA 21.7) |
 | `abs`, `labs`, `div`, `ldiv` result not representable (7.10.6) | Check for `INT_MIN`/`LONG_MIN` first |
 
 ### 2.5 Expressions and evaluation order
@@ -96,7 +96,7 @@ MISRA C:2012 rule numbers, ISO/IEC TS 17961 rule tags in brackets.
 | Casting a pointer to a non-scalar type (6.3.4) | Compiler catches it |
 | Argument to a function is a `void` expression (6.3.2.2) | Compiler catches it |
 | Calling without a prototype with mismatched argument count or promoted types; calling with a prototype a function defined with an incompatible type (6.3.2.2) | Prototypes always visible (MISRA 8.2, 17.3; CERT EXP37-C) [argcomp] |
-| Returning from a non-void function without a value when the caller uses it (6.6.6.4) | House pattern: single `FUNCTION_EXIT` (CERT MSC37-C, MISRA 17.4) |
+| Returning from a non-void function without a value when the caller uses it (6.6.6.4) | House pattern: single `FUNCTION_LEAVE` (CERT MSC37-C, MISRA 17.4) |
 | Assigning an object to an overlapping object, other than exactly the same object (6.3.16.1) | No `*p = *q` when the objects might partially overlap (MISRA 19.1) |
 
 ### 2.6 Pointers and arrays
@@ -124,7 +124,7 @@ MISRA C:2012 rule numbers, ISO/IEC TS 17961 rule tags in brackets.
 | Switching between input and output on an update stream without `fflush`/`fseek`/`fsetpos`/`rewind` between (7.9.5.3) | Always position between direction changes (CERT FIO39-C) [ioileave] |
 | printf/scanf format not matching the arguments, invalid conversions, or a single conversion over 509 characters (7.9.6) | Literal format strings only; check every conversion's argument type (CERT FIO47-C, FIO30-C) [invfmtstr] [usrfmt] |
 | scanf result that does not fit the target (7.9.6.2) | Banned (`scanf` family); use `fgets` + `strtol` |
-| `%p` value printed in one run and scanned in another | Never |
+| `%p` in `scanf` given a value not printed earlier in the same run (7.9.6.2) | Never scan pointers |
 | More than one call to `exit` (for example from an `atexit` handler) (7.10.4.3) | Library code never calls `exit` (CERT ENV32-C) |
 | Changing `LC_CTYPE` without resetting multibyte shift state (7.10.7) | Libraries never change the locale |
 | `strftime` with an invalid conversion (7.12.3.5) | Literal formats only |
@@ -134,7 +134,7 @@ MISRA C:2012 rule numbers, ISO/IEC TS 17961 rule tags in brackets.
 * **Order of evaluation of operands and of function arguments** (6.3,
   6.3.2.2): `f(a(), b())` may call `b` first. Never let two operands or
   arguments have side effects that interact; call into locals first.
-* **Order of evaluation of `#` and `##`** in one macro (6.8.3.3): never
+* **Order of evaluation of `#` and `##`** in one macro (6.8.3.2): never
   use both on one parameter (MISRA 20.11, 20.12).
 * **Layout of struct padding and bit-fields** (6.5.2.1): never `memcmp`
   structs (CERT EXP42-C) [padcomp]; never `fwrite` a struct as a file or

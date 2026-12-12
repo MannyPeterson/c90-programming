@@ -28,10 +28,16 @@ C90.
 |---|---|
 | `EXPECT(cond)` | Record a check; prints file:line and the expression on failure |
 | `EXPECT_OK(call)` | Evaluate the call once; expect `RESULT_OK` |
-| `EXPECT_CODE(call, code)` | Expect a specific `RESULT_ERR_*` |
+| `EXPECT_CODE(call, code)` | Expect a specific `RESULT_ERR_*` from a call that keeps every contract |
+| `EXPECT_VIOLATION(call, code)` | Expect a specific code from a call that breaks a contract on purpose; in debug builds also expects a contract to fire |
 | `TEST_RUN(test_fn)` | Run a `static void test_fn(void)` case |
 | `test_finish(&status)` | Summary; `main` returns `status` |
 | `test_random`, `test_random_below` | Deterministic xorshift32 PRNG for fuzzing |
+
+In debug builds `TEST_RUN` installs a contract handler that records
+failures instead of aborting; a contract failure that no
+`EXPECT_VIOLATION` claims fails the case and is reported with its file
+and line.
 
 A test never stops at the first failed check: it keeps going and
 reports everything. A failing test run returns `EXIT_FAILURE`.
@@ -61,9 +67,13 @@ For **every public function**:
 9. **Randomized differential tests** (section 4) against a simple model.
 10. **Positive cases** too, including round trips (`decode(encode(x)) ==
     x`) and known-answer vectors from specifications.
-11. **Assertions**: for debug builds, install a counting assertion
-    handler (`debug_set_assert_handler`) and prove that corrupted
-    invariants are caught (`test_overrun_is_detected`).
+11. **Contracts**: every call that breaks a contract on purpose (NULL
+    arguments, out-of-range sizes, a corrupted block) goes through
+    `EXPECT_VIOLATION (call, code)`, which checks the returned code and,
+    in debug builds, that a contract fired. Any contract failure no
+    `EXPECT_VIOLATION` claims fails the test case, so stray contract
+    breaks are never silent (`test_bad_arguments`,
+    `test_overrun_is_detected`).
 
 Also after every test: `mem_live_blocks` back to its starting value.
 
@@ -73,11 +83,13 @@ House rule: if step 6 fails, steps 5..1 are backed out. Prove it:
 
 ```c
 for (fail_at = 1L; fail_at <= MAX_ALLOCS; fail_at++) {
-  EXPECT_OK(mem_inject_failure(fail_at));
-  r = operation_under_test(...);
+  EXPECT_OK (mem_inject_failure (fail_at));
+  r = operation_under_test (...);
+
   /* r is OK (fewer than fail_at allocations happened) or
    * RESULT_ERR_NOMEM; either way: */
-  EXPECT_OK(mem_inject_failure(0L));
+  EXPECT_OK (mem_inject_failure (0L));
+
   /* state unchanged on failure, no leaks, object still usable */
 }
 ```
@@ -132,8 +144,8 @@ C90 offers no portable way to catch a segmentation fault (returning from a
 
 ```
 make            # debug build + run
-make release    # release build + run (assertions off; CHECKs on)
-make check      # debug + ASan + UBSan (gcc/clang)
+make release    # release build + run (contracts off; if checks on)
+make check      # debug and release under ASan + UBSan (gcc/clang)
 make valgrind   # debug under valgrind
 ```
 
@@ -157,5 +169,5 @@ Before calling code done, run all four, plus at least:
 * Large test data in `static` arrays at file scope or in data files.
 * Tests are deterministic: fixed seeds, no wall-clock time, no
   dependence on file system state other than files the test creates.
-* Debug-only tests (fault injection, guard bytes, assertion handlers) are
+* Debug-only tests (fault injection, guard bytes, contract handlers) are
   wrapped in `#if defined(BUILD_DEBUG)`.

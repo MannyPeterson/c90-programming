@@ -5,7 +5,7 @@ Catches what compilers in -std=c90 -pedantic mode do not: banned library
 calls, reserved identifiers, C99+ headers, house layout (2 spaces, no
 tabs, opening brace on the same line), house structure (single exit,
 declarations only at the top of a function and always initialized,
-goto only forward to `cleanup`, braces on every control body, default
+goto only forward to `leave`, braces on every control body, default
 in every switch), and naming (lower snake case; public functions start
 with the module name, static functions do not).
 
@@ -21,7 +21,7 @@ Options:
                             reviewing code that does not follow the
                             house style
   --max-line N              line length limit (default 80)
-  --max-function N          function length warning (default 60 lines)
+  --max-function N          function length warning (default 60 lines of code)
   -IDIR                     also look in DIR for project headers (used
                             to learn which functions return result_t)
   --allow-heap              do not flag malloc/calloc/realloc/free
@@ -112,11 +112,12 @@ BANNED_CALLS = {
     "scanf": ("error", "unchecked parsing; read lines with fgets, parse "
               "with strtol/strtoul/strtod"),
     "fscanf": ("error", "unchecked parsing; use fgets + strtol family"),
-    "sscanf": ("warning", "overflow on %d is undefined; prefer strtol"),
+    "sscanf": ("error", "overflow on %d is undefined; parse with strtol/"
+               "strtoul/strtod"),
     "atoi": ("error", "no error detection, overflow is undefined; use "
-             "strtol (CERT ERR34-C, MISRA 21.7)"),
-    "atol": ("error", "use strtol (CERT ERR34-C, MISRA 21.7)"),
-    "atof": ("error", "use strtod (CERT ERR34-C, MISRA 21.7)"),
+             "strtol (CERT ERR34-C wiki, MISRA 21.7)"),
+    "atol": ("error", "use strtol (CERT ERR34-C wiki, MISRA 21.7)"),
+    "atof": ("error", "use strtod (CERT ERR34-C wiki, MISRA 21.7)"),
     "strtok": ("error", "hidden static state, modifies input; write a "
                "tokenizer that takes explicit state"),
     "rand": ("error", "poor, implementation-specific PRNG (CERT MSC30-C)"),
@@ -125,7 +126,7 @@ BANNED_CALLS = {
                "MISRA 21.8)"),
     "setjmp": ("error", "non-local jumps bypass cleanup (MISRA 21.4)"),
     "longjmp": ("error", "non-local jumps bypass cleanup (MISRA 21.4)"),
-    "tmpnam": ("error", "race between naming and opening (CERT FIO21-C)"),
+    "tmpnam": ("error", "race between naming and opening (CERT FIO21-C rec.)"),
     "tmpfile": ("warning", "file location and permissions are "
                 "implementation-defined"),
     "signal": ("warning", "signal handling is almost entirely "
@@ -208,10 +209,8 @@ class Token(object):
 # ----------------------------------------------------------------------
 
 def strip_comments(src, findings, path):
-    """Blank out comments (keeping newlines) and report // comments.
-
-    Returns (code, comment_lines) where comment_lines is the set of line
-    numbers that contain only comment text.
+    """Blank out comments (keeping newlines and columns) and report //
+    comments, nested /* and unterminated comments. Returns the code text.
     """
     out = []
     i = 0
@@ -350,7 +349,6 @@ class Linter(object):
 
     # -- layout ---------------------------------------------------------
     def check_layout(self, raw_lines):
-        prev_code = ""
         for idx, ln in enumerate(raw_lines, 1):
             if "\t" in ln:
                 self.add(idx, "L001", "error", "tab character; indent with "
@@ -471,13 +469,13 @@ class Linter(object):
                 continue
             self.add(line, "L044", "warning",
                      "parameter '%s' of macro %s is not parenthesized "
-                     "(MISRA 20.7, CERT PRE01-C)" % (t.value, macro))
+                     "(MISRA 20.7, CERT PRE01-C rec.)" % (t.value, macro))
             break
         semis = [t for t in toks if t.value == ";"]
         if semis and toks and toks[0].value != "do":
             self.add(line, "L045", "warning",
                      "multi-statement macro %s should be wrapped in "
-                     "do { ... } while (0) (CERT PRE10-C)" % macro)
+                     "do { ... } while (0) (CERT PRE10-C rec.)" % macro)
 
     def check_reserved(self, name, line):
         if name in ALLOWED_DUNDER or name in CONDITIONAL_DUNDER:
@@ -585,7 +583,6 @@ class Linter(object):
                          "fflush(stdin) is undefined")
         if name == "feof":
             j = i - 1
-            depth = 0
             while j >= 0 and j > i - 6:
                 if toks[j].value == "while":
                     self.add(toks[i].line, "L041", "warning",
@@ -728,14 +725,14 @@ class Linter(object):
 
     def check_function(self, name, is_static, head, start, end, line, toks):
         body = toks[start:end + 1]
-        first_line = toks[start].line
-        last_line = toks[end].line
-        length = last_line - first_line + 1
+        # Count lines that hold code (blank and comment-only lines are
+        # free, so formatter-inserted spacing does not count).
+        length = len(set(t.line for t in body))
         if self.house and length > self.opts["max_function"]:
             self.add(line, "L028", "warning",
-                     "function %s is %d lines; keep functions short "
-                     "enough to read on one screen (Power of 10, rule 4)"
-                     % (name, length))
+                     "function %s has %d lines of code; keep functions "
+                     "short enough to read on one screen (Power of 10, "
+                     "rule 4)" % (name, length))
 
         # naming
         if self.house and name != "main":
@@ -756,16 +753,17 @@ class Linter(object):
                                           and is_static):
                 self.add(line, "L023", "warning",
                          "%s returns '%s'; house style returns result_t "
-                         "(exceptions: main, callbacks whose signature is "
-                         "fixed by the standard library)" % (name, ret))
+                         "(exceptions: main, test cases, callbacks whose "
+                         "signature is fixed by the standard library)"
+                         % (name, ret))
 
         # returns: exactly one, and it must be the last statement
         exits = [k for k in range(len(body)) if body[k].value in
-                 ("return", "FUNCTION_EXIT")]
+                 ("return", "FUNCTION_LEAVE")]
         if self.house and len(exits) > 1:
             self.add(body[exits[1]].line, "L025", "error",
                      "function %s has %d exits; use one exit at the end "
-                     "(goto cleanup) (MISRA 15.5)" % (name, len(exits)))
+                     "(goto leave) (MISRA 15.5)" % (name, len(exits)))
         elif self.house and len(exits) == 1:
             k = exits[0]
             semi = k
@@ -791,8 +789,7 @@ class Linter(object):
             elif v == "}":
                 depth -= 1
             if stmt_start and v not in ("{", "}"):
-                if self.is_type_start(body, k) and not (
-                        v == "const" and False):
+                if self.is_type_start(body, k):
                     stmt_end = k
                     while stmt_end < len(body) and body[stmt_end].value != ";":
                         if body[stmt_end].value == "{":
@@ -819,8 +816,9 @@ class Linter(object):
                 close = self.match_paren(body, k + 1)
                 if close + 1 < len(body) and body[close + 1].value == ";":
                     self.add(t.line, "L037", "error",
-                             "result of %s() is ignored; check it (CALL) or "
-                             "discard it explicitly with (void) and say why "
+                             "result of %s() is ignored; assign it to res "
+                             "and test it with if (!IS_OK (res)), or "
+                             "discard it with (void) in the leave block "
                              "(MISRA 17.7, Dir 4.7)" % v)
             if t.kind == "ident" and k + 1 < len(body) and \
                     body[k + 1].value == ":" and stmt_start and \
@@ -870,24 +868,28 @@ class Linter(object):
             prev = v
             k += 1
 
-        uses_cleanup_macros = any(b.value in ("FAIL", "CHECK", "CHECK_NULL",
-                                              "CALL") for b in body)
+        uses_leave_macros = any(b.value in ("LEAVE", "LEAVE_RESULT")
+                                  for b in body)
         for (target, pos, gline) in gotos:
-            if target != "cleanup":
+            if self.house:
+                self.add(gline, "L034", "error",
+                         "hand-written goto; use LEAVE (code) or "
+                         "LEAVE_RESULT (r), which jump to leave")
+            if target != "leave":
                 self.add(gline, "L034", "error",
                          "goto %s: the only allowed target is the single "
-                         "'cleanup' label" % target)
-            elif "cleanup" in labels and labels["cleanup"] < pos:
+                         "'leave' label" % target)
+            elif "leave" in labels and labels["leave"] < pos:
                 self.add(gline, "L034", "error",
                          "backward goto (MISRA 15.2)")
         for lab in labels:
-            if lab != "cleanup" and self.house:
+            if lab != "leave" and self.house:
                 self.add(body[labels[lab]].line, "L034", "warning",
-                         "label '%s': the only label should be 'cleanup'"
+                         "label '%s': the only label should be 'leave'"
                          % lab)
-        if uses_cleanup_macros and "cleanup" not in labels:
+        if uses_leave_macros and "leave" not in labels:
             self.add(line, "L034", "error",
-                     "%s uses FAIL/CHECK/CALL but has no cleanup label"
+                     "%s uses LEAVE/LEAVE_RESULT but has no `leave:` label"
                      % name)
 
     def check_initialized(self, decl, line):
@@ -922,7 +924,7 @@ class Linter(object):
             return
 
     def check_condition(self, cond, line):
-        for q, t in enumerate(cond):
+        for t in cond:
             if t.value == "=":
                 self.add(line, "L035", "error",
                          "assignment inside a condition (MISRA 13.4, "

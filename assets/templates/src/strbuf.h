@@ -12,7 +12,7 @@
 #include "result.h"
 
 /* Largest capacity a strbuf will grow to, in bytes including the NUL. */
-#define STRBUF_MAX_CAPACITY ((size_t)1048576u)
+#define STRBUF_MAX_CAPACITY ((size_t) 1048576u)
 
 typedef struct strbuf strbuf_t;
 

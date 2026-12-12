@@ -58,3 +58,8 @@ use.
   Mxode/StackOverflow-QA-C-Language-40k dataset (CC BY-SA 4.0,
   https://huggingface.co/datasets/Mxode/StackOverflow-QA-C-Language-40k).
   No text from it is included in this skill.
+
+## Tools
+* Uncrustify (source formatter; `assets/uncrustify.cfg` is written for
+  0.82.0): https://github.com/uncrustify/uncrustify
+* cppcheck: https://cppcheck.sourceforge.io/

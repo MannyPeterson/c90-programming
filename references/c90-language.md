@@ -24,11 +24,8 @@ is not C90.
   ("C89"; adopted for US federal use as FIPS PUB 160). Only the clause
   numbering differs (section 3).
 * Plus **Technical Corrigendum 1 (1994)** and **Technical Corrigendum 2
-  (1996)**, which fix wording without adding features. Examples from TC1:
-  a translation unit that is both a constraint violation and undefined
-  must still be diagnosed; static objects with no initializer are set to
-  null pointers / zero *recursively, member by member*; aliasing is
-  defined in terms of *compatible* types.
+  (1996)**, which answer defect reports and fix wording without adding
+  features.
 * **Not** Amendment 1 (1995, "C95"): no `<wchar.h>`, `<wctype.h>`,
   `<iso646.h>`, no digraphs (`<:` `:>` `<%` `%>` `%:`). The wide-character
   pieces that *are* C90 live in `<stdlib.h>`/`<stddef.h>`: `wchar_t`,
@@ -122,7 +119,7 @@ The 15 C90 headers (the only standard headers, plus `<stdint.h>` via
 
 | Header | Notes for this code base |
 |---|---|
-| `<assert.h>` | Not used; `debug.h` provides `ASSERT` with house reporting. |
+| `<assert.h>` | Not used; `debug.h` provides `REQUIRE`, `ENSURE`, `INVARIANT`, `ASSERT` and `UNREACHABLE()` with house reporting. |
 | `<ctype.h>` | Argument must be `EOF` or an `unsigned char` value. Results are locale-dependent. |
 | `<errno.h>` | Only `EDOM`, `ERANGE` are standard. Set `errno = 0` before, test only after a failure indicator. |
 | `<float.h>` | `DBL_EPSILON`, `DBL_MAX`, ... |
@@ -157,11 +154,11 @@ The 15 C90 headers (the only standard headers, plus `<stdint.h>` via
 | Empty macro arguments (C99) | Never pass an empty argument (undefined in C90) |
 | `__func__` (C99) | `__FILE__` and `__LINE__` |
 | `snprintf`, `vsnprintf`, `va_copy` (C99) | Compute the maximum output length from the format, use a buffer that size, and check `sprintf`'s result is in range; better, build output piecewise. (`sprintf` is still flagged by the linter: justify every use) |
-| `isnan`, `isinf`, `NAN`, `INFINITY`, `fpclassify` (C99) | `x != x` is true only for NaN (needs IEEE semantics; document the assumption); compare against `DBL_MAX` for infinity |
+| `isnan`, `isinf`, `NAN`, `INFINITY`, `fpclassify` (C99) | Range checks written as `!((x >= lo) && (x <= hi))`, which also reject NaN because every comparison with a NaN is false (no `==` on floats: `-Wfloat-equal`); compare against `DBL_MAX` for infinity |
 | `%zu`, `%td`, `%jd`, `%hhd`, `%a` (C99) | Cast to `unsigned long`/`long` and use `%lu`/`%ld` |
 | `%lf` in **printf** (C99) | `%f` (float arguments are promoted to double; `l` with `f` is undefined in C90 printf). `%lf` is correct in **scanf** |
 | Hexadecimal floating constants `0x1p-3` (C99) | Decimal constants |
-| Universal character names `é` (C99) | Escape sequences of the execution character set, or data files |
+| Universal character names `\u00e9` (C99) | Escape sequences of the execution character set, or data files |
 | Trailing comma in an `enum` list (C99) | No comma after the last enumerator |
 | `_Pragma` (C99), `#pragma once` (extension) | Include guards |
 | `main` without `return` meaning success (C99) | `main` must `return` explicitly (house rule makes this automatic) |
@@ -254,7 +251,8 @@ portability appendix):
   printf is undefined in C90), and `L` with anything but `e E f g G`.
 * `#` flag with conversions other than `o x X e E f g G`; `0` flag with
   `c s p n`.
-* Passing a struct or union (other than through `%s`/`%p`).
+* Passing an array, struct or union, or a pointer to one, except a
+  character array for `%s` and a `void *` for `%p`.
 * **Any single conversion producing more than 509 characters.** Do not
   print huge strings through one `%s`; write them with `fputs` or
   `fwrite`.
@@ -285,7 +283,7 @@ never in ordinary modules.
 | GCC | `-std=c90 -pedantic-errors` (`-ansi` is the same as `-std=c90`) | Full warning set in `build-and-tools.md` |
 | Clang | `-std=c90 -pedantic-errors` | Same flags as GCC for the most part |
 | MSVC | No C90 mode; `/Za` (disable extensions, deprecated), `/W4 /WX` | Compile here as a portability check, but rely on GCC/Clang for C90 enforcement |
-| TinyCC | `-std=c90` is accepted but loosely enforced | Useful as a second, very different compiler |
+| TinyCC | No strict C90 mode | Useful as a second, very different compiler |
 | cproc, chibicc, lcc, pcc | Small independent compilers | Good "does it really compile elsewhere" tests |
 
 `-std=c90 -pedantic-errors` turns C99-isms into errors, but it does not

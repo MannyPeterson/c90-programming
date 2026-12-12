@@ -22,8 +22,15 @@
  * EXP39-C). Allocate into a void * and assign it to the typed pointer:
  *
  *   void *block = NULL;
- *   CALL(mem_alloc(sizeof(*sb), &block));
- *   sb = block;
+ *   ...
+ *   res = mem_alloc (sizeof(*sb), &block);
+ *
+ *   if (!IS_OK (res)) {
+ *     LEAVE_RESULT (res);
+ *   }
+ *
+ *   sb    = block;
+ *   block = NULL;
  */
 #ifndef MEM_H
 #define MEM_H

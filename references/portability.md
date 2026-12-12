@@ -89,38 +89,56 @@ byte order:
 static result_t put_u32_be(uint32_t value, uint8_t *dst, size_t room) {
   FUNCTION_ENTER;
 
-  CHECK_NULL(dst);
-  CHECK(room >= 4u, RESULT_ERR_LIMIT);
-  dst[0] = (uint8_t)((value >> 24) & 0xFFu);
-  dst[1] = (uint8_t)((value >> 16) & 0xFFu);
-  dst[2] = (uint8_t)((value >> 8) & 0xFFu);
-  dst[3] = (uint8_t)(value & 0xFFu);
-  SUCCEED();
-cleanup:
-  FUNCTION_EXIT;
+  REQUIRE (!IS_NULL (dst));
+
+  if (IS_NULL (dst)) {
+    LEAVE (RESULT_ERR_NULL);
+  }
+
+  if (room < 4u) {
+    LEAVE (RESULT_ERR_LIMIT);
+  }
+
+  dst[0] = (uint8_t) ((value >> 24) & 0xFFu);
+  dst[1] = (uint8_t) ((value >> 16) & 0xFFu);
+  dst[2] = (uint8_t) ((value >> 8) & 0xFFu);
+  dst[3] = (uint8_t) (value & 0xFFu);
+  LEAVE (RESULT_OK);
+leave:
+  FUNCTION_LEAVE;
 }
 
 static result_t get_u32_be(const uint8_t *src, size_t avail,
-                           uint32_t *value_out) {
+  uint32_t *value_out) {
   FUNCTION_ENTER;
 
-  CHECK_NULL(src);
-  CHECK_NULL(value_out);
+  REQUIRE (!IS_NULL (src));
+  REQUIRE (!IS_NULL (value_out));
+
+  if (IS_NULL (src) || IS_NULL (value_out)) {
+    LEAVE (RESULT_ERR_NULL);
+  }
+
   *value_out = 0u;
-  CHECK(avail >= 4u, RESULT_ERR_FORMAT);
-  *value_out = ((uint32_t)src[0] << 24) | ((uint32_t)src[1] << 16) |
-               ((uint32_t)src[2] << 8) | (uint32_t)src[3];
-  SUCCEED();
-cleanup:
-  FUNCTION_EXIT;
+
+  if (avail < 4u) {
+    LEAVE (RESULT_ERR_FORMAT);
+  }
+
+  *value_out = ((uint32_t) src[0] << 24) | ((uint32_t) src[1] << 16) |
+    ((uint32_t) src[2] << 8) | (uint32_t) src[3];
+  LEAVE (RESULT_OK);
+leave:
+  FUNCTION_LEAVE;
 }
 ```
 
 This code is correct on big- and little-endian machines alike, needs no
 endianness detection, and has no alignment requirements. Signed values:
 serialize the two's complement bit pattern as unsigned
-(`(uint32_t)value`), and convert back with a range check
-(`value <= 0x7FFFFFFFu ? (int32_t)value : -(int32_t)(~value) - 1`).
+(`(uint32_t) value`), and convert back without an out-of-range
+conversion: `(bits <= 0x7FFFFFFFu) ? (int32_t) bits :
+-(int32_t) (~bits) - 1`.
 
 Floats: serialize as text (with enough digits: `%.17g` for `double`) or
 as an integer in fixed units; raw IEEE bits only if the format specifies
@@ -138,7 +156,7 @@ IEEE and `port.h` asserts IEEE.
   (IBM mainframes, z/OS) the letters have gaps: `'J' - 'I' != 1`, and
   `'a' < 'A'`. Portable code:
   * never does arithmetic on letters (`c - 'a'`, `'A' + n`);
-  * never tests letter ranges (`c >= 'a' && c <= 'z'` also accepts
+  * never tests letter ranges (`((c >= 'a') && (c <= 'z'))` also accepts
     non-letters in EBCDIC);
   * converts with a table or `switch`, or uses `isalpha`/`toupper` when
     locale-dependence is acceptable;

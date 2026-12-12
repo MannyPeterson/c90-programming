@@ -70,9 +70,10 @@ Consequences that cause real bugs:
 * `~u8` is a negative `int`: `(uint8_t)~u8` or mask with `0xFFu`.
 * `if (-1 < 1u)` is **false**: `-1` converts to `UINT_MAX`. Compile with
   `-Wsign-compare` (in `-Wextra`) and never compare signed with unsigned.
-* `size_t n = strlen(s); int i; for (i = n - 1; i >= 0; i--)` mixes types
-  and loops forever when `i` is unsigned. Count down with an unsigned
-  counter like this: `for (i = n; i > 0u; i--) { use(s[i - 1u]); }`.
+* `for (i = n - 1u; i >= 0u; i--)` with an unsigned `i` never ends
+  (`i >= 0u` is always true), and with a signed `i` it mixes signed and
+  unsigned. Count down with an unsigned counter that stops at zero:
+  `for (i = n; i > 0u; i--) { use (s[i - 1u]); }`.
 * `sizeof` is `size_t`; `sizeof(x) - 1` is unsigned and wraps when
   `sizeof(x)` is 0 (cannot happen for objects, can for computed sizes).
 
@@ -101,33 +102,46 @@ All checks happen before the operation. With `PORT_*` limits from
 
 **Unsigned (size_t) addition**: `a + b` overflows iff `b > MAX - a`.
 ```c
-CHECK(b <= PORT_SIZE_MAX - a, RESULT_ERR_OVERFLOW);
+if (b > PORT_SIZE_MAX - a) {
+  LEAVE (RESULT_ERR_OVERFLOW);
+}
+
 total = a + b;
 ```
 
 **Unsigned multiplication**: `a * b` overflows iff `b != 0 && a > MAX / b`.
 ```c
-CHECK(b == 0u || a <= PORT_SIZE_MAX / b, RESULT_ERR_OVERFLOW);
+if ((b != 0u) && (a > PORT_SIZE_MAX / b)) {
+  LEAVE (RESULT_ERR_OVERFLOW);
+}
+
 total = a * b;
 ```
 
 **Unsigned subtraction**: `a - b` wraps iff `b > a`.
 ```c
-CHECK(b <= a, RESULT_ERR_RANGE);
+if (b > a) {
+  LEAVE (RESULT_ERR_RANGE);
+}
+
 diff = a - b;
 ```
 
 **Signed addition** (`long`):
 ```c
-CHECK(!((b > 0L && a > LONG_MAX - b) || (b < 0L && a < LONG_MIN - b)),
-      RESULT_ERR_OVERFLOW);
+if (((b > 0L) && (a > LONG_MAX - b)) || ((b < 0L) && (a < LONG_MIN - b))) {
+  LEAVE (RESULT_ERR_OVERFLOW);
+}
+
 sum = a + b;
 ```
 
 **Signed subtraction**:
 ```c
-CHECK(!((b < 0L && a > LONG_MAX + b) || (b > 0L && a < LONG_MIN + b)),
-      RESULT_ERR_OVERFLOW);
+if (((b < 0L) && (a > LONG_MAX + b)) || ((b > 0L) && (a < LONG_MIN + b))) {
+  LEAVE (RESULT_ERR_OVERFLOW);
+}
+
 diff = a - b;
 ```
 
@@ -140,13 +154,18 @@ where division is exact:
 ```c
 /* Variables declared at the top of the function:
  *   unsigned long mag_a = 0UL, mag_b = 0UL, limit = 0UL;  */
-mag_a = (a < 0L) ? (0UL - (unsigned long)a) : (unsigned long)a;
-mag_b = (b < 0L) ? (0UL - (unsigned long)b) : (unsigned long)b;
-limit = (unsigned long)LONG_MAX;             /* positive result */
+mag_a = (a < 0L) ? (0UL - (unsigned long) a) : (unsigned long) a;
+mag_b = (b < 0L) ? (0UL - (unsigned long) b) : (unsigned long) b;
+limit = (unsigned long) LONG_MAX; /* positive result */
+
 if ((a < 0L) != (b < 0L)) {
-  limit = (unsigned long)LONG_MAX + 1UL;     /* |LONG_MIN| (two's compl.) */
+  limit = (unsigned long) LONG_MAX + 1UL; /* |LONG_MIN| (two's compl.) */
 }
-CHECK(mag_b == 0UL || mag_a <= limit / mag_b, RESULT_ERR_OVERFLOW);
+
+if ((mag_b != 0UL) && (mag_a > limit / mag_b)) {
+  LEAVE (RESULT_ERR_OVERFLOW);
+}
+
 product = a * b;
 ```
 (`(unsigned long)a` for negative `a` is defined: it wraps modulo
@@ -157,8 +176,9 @@ checks.)
 **Signed negation and abs**: `-x` and `labs(x)` overflow when
 `x == LONG_MIN`. **Signed division**: `LONG_MIN / -1L` overflows.
 
-**Increment of a counter**: `CHECK(count < LIMIT, RESULT_ERR_LIMIT);`
-before `count++`. Every counter has a documented maximum.
+**Increment of a counter**: check `count >= LIMIT` and
+`LEAVE (RESULT_ERR_LIMIT)` before `count++`. Every counter has a
+documented maximum.
 
 Wrap repeated checks in static helpers that return `result_t`
 (`checked_add_size(a, b, &sum)`), like `checked_mul` in
@@ -167,7 +187,9 @@ Wrap repeated checks in static helpers that return `result_t`
 **Array index from untrusted data**: check against the array length
 before use, as an unsigned value:
 ```c
-CHECK(index < PORT_COUNT_OF(table), RESULT_ERR_RANGE);
+if (index >= PORT_COUNT_OF (table)) {
+  LEAVE (RESULT_ERR_RANGE);
+}
 ```
 A signed index needs `index >= 0` too; prefer converting to `size_t`
 only after that check.
@@ -186,8 +208,11 @@ only after that check.
   quiet for the right reason:
 
 ```c
-CHECK(length <= (size_t)PORT_UINT32_MAX, RESULT_ERR_RANGE);
-header.length = (uint32_t)length;
+if (length > (size_t) PORT_UINT32_MAX) {
+  LEAVE (RESULT_ERR_RANGE);
+}
+
+header.length = (uint32_t) length;
 ```
 
 * Casts never fix a type error; they silence the compiler. A cast without
@@ -202,20 +227,20 @@ header.length = (uint32_t)length;
 * Shift **unsigned** values only. `x << n` and `x >> n` require
   `0 <= n < width` of the *promoted* left operand (CERT INT34-C,
   MISRA 12.2).
-* Make the width explicit: `((uint32_t)1u << bit)` with
-  `CHECK(bit < 32u, ...)`. `1 << 31` is a signed overflow; `1u << 31` is
-  fine on 32-bit `int`.
+* Make the width explicit: `((uint32_t) 1u << bit)`, after checking
+  `bit < 32u`. `1 << 31` is a signed overflow; `1u << 31` is fine on
+  32-bit `int`.
 * Masks are unsigned constants with a `u` suffix (`0xFF00u`, MISRA 7.2).
 * Extracting bytes in a portable byte order (never `memcpy` an integer
   to the wire):
 
 ```c
-buf[0] = (uint8_t)((value >> 24) & 0xFFu);
-buf[1] = (uint8_t)((value >> 16) & 0xFFu);
-buf[2] = (uint8_t)((value >> 8) & 0xFFu);
-buf[3] = (uint8_t)(value & 0xFFu);
-value = ((uint32_t)buf[0] << 24) | ((uint32_t)buf[1] << 16) |
-        ((uint32_t)buf[2] << 8) | (uint32_t)buf[3];
+buf[0] = (uint8_t) ((value >> 24) & 0xFFu);
+buf[1] = (uint8_t) ((value >> 16) & 0xFFu);
+buf[2] = (uint8_t) ((value >> 8) & 0xFFu);
+buf[3] = (uint8_t) (value & 0xFFu);
+value  = ((uint32_t) buf[0] << 24) | ((uint32_t) buf[1] << 16) |
+  ((uint32_t) buf[2] << 8) | (uint32_t) buf[3];
 ```
 
 * Bit-fields: implementation-defined layout and signedness; avoid them
@@ -244,9 +269,10 @@ value = ((uint32_t)buf[0] << 24) | ((uint32_t)buf[1] << 16) |
 * No octal constants other than `0` (MISRA 7.1): `010` is 8.
 * The type of an unsuffixed decimal constant is the first of `int`,
   `long`, `unsigned long` that fits; for hex and octal, `int`,
-  `unsigned int`, `long`, `unsigned long`. So `0xFFFFFFFF` is `unsigned
-  int` on 32-bit `int`, while `4294967295` is `unsigned long` there.
-  Suffix explicitly so the type never depends on the platform.
+  `unsigned int`, `long`, `unsigned long`. So with 32-bit `int`,
+  `0xFFFFFFFF` is `unsigned int`, while `4294967295` is `long` where
+  `long` is 64 bits and `unsigned long` where it is 32. Suffix explicitly
+  so the type never depends on the platform.
 * C90 `#if` arithmetic is done in `long`/`unsigned long`. Never put a
   constant larger than `LONG_MAX` in `#if`.
 * Named constants: `#define BUF_SIZE ((size_t)256u)` or enum constants.
@@ -279,12 +305,16 @@ value = ((uint32_t)buf[0] << 24) | ((uint32_t)buf[1] << 16) |
   (`-Wfloat-equal`). Compare with a tolerance scaled to the magnitudes:
   `fabs(a - b) <= DBL_EPSILON * fabs(a) * k`.
 * Before converting a `double` to an integer, check it is in range and
-  not NaN (CERT FLP34-C):
+  not NaN (CERT FLP34-C). Write the test as "not inside the range": every
+  comparison with a NaN is false, so the same test rejects NaN, with no
+  `==` on floating values:
 
 ```c
-CHECK(d == d, RESULT_ERR_RANGE);  /* NaN fails (needs IEEE semantics) */
-CHECK(d > -2147483649.0 && d < 2147483648.0, RESULT_ERR_RANGE);
-value = (int32_t)d;
+if (!((d > -2147483649.0) && (d < 2147483648.0))) {
+  LEAVE (RESULT_ERR_RANGE);
+}
+
+value = (int32_t) d;
 ```
 
 * Converting a large integer to `float`/`double` can lose precision
@@ -312,26 +342,38 @@ A portable unsigned 64-bit formatter (no `printf` support needed):
 ```c
 /* Writes the decimal digits of value into buf (size >= 21) and sets
  * *text_out to the first digit. */
+
 static result_t format_u64(uint64_t value, char *buf, size_t size,
-                           const char **text_out) {
+  const char **text_out) {
   FUNCTION_ENTER;
-  size_t pos = 0u;
+
+
+  size_t   pos  = 0u;
   uint64_t rest = value;
 
-  CHECK_NULL(buf);
-  CHECK_NULL(text_out);
-  CHECK(size >= 21u, RESULT_ERR_RANGE);
-  pos = size - 1u;
+
+  REQUIRE (!IS_NULL (buf));
+  REQUIRE (!IS_NULL (text_out));
+
+  if (IS_NULL (buf) || IS_NULL (text_out)) {
+    LEAVE (RESULT_ERR_NULL);
+  }
+
+  if (size < 21u) {
+    LEAVE (RESULT_ERR_RANGE);
+  }
+
+  pos      = size - 1u;
   buf[pos] = '\0';
   do {
     pos--;
-    buf[pos] = (char)('0' + (int)(rest % 10u));
-    rest /= 10u;
-  } while (rest != 0u && pos > 0u);
+    buf[pos] = (char) ('0' + (int) (rest % 10u));
+    rest    /= 10u;
+  } while ((rest != 0u) && (pos > 0u));
   *text_out = buf + pos;
-  SUCCEED();
-cleanup:
-  FUNCTION_EXIT;
+  LEAVE (RESULT_OK);
+leave:
+  FUNCTION_LEAVE;
 }
 ```
 (Wrap uses of `uint64_t` in `#if defined(PORT_HAVE_INT64)`.)

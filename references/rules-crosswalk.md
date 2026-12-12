@@ -8,9 +8,10 @@ Every rule is summarized **in this skill's own words**; the summaries are
 not the official text. Consult the source document for the normative
 wording before quoting a rule to anyone. Sources:
 
-* **CERT**: SEI CERT C Coding Standard, 2016 Edition (rules only; the
+* **CERT**: SEI CERT C Coding Standard, 2016 Edition (rules only). The
   CERT wiki also has *recommendations* such as PRE01-C, which this skill
-  cites occasionally and marks "rec.").
+  cites occasionally and marks "rec.", and a few rules added after 2016
+  (ERR34-C, string-to-number conversion), marked "wiki".
 * **MISRA**: MISRA C:2012 Third Edition, First Revision (February 2019),
   which includes Amendment 1. Categories: **M** mandatory, **R** required,
   **A** advisory.
@@ -38,11 +39,11 @@ a house variation (explained); **Deviate** = knowingly not followed (see
 
 | # | Gist | Stance |
 |---|---|---|
-| 1 | Only simple control flow: no `goto`, `setjmp`/`longjmp`, or recursion | **Adapt**: no `setjmp`, no recursion; `goto` only forward to `cleanup` |
+| 1 | Only simple control flow: no `goto`, `setjmp`/`longjmp`, or recursion | **Adapt**: no `setjmp`, no recursion; `goto` only forward to `leave` |
 | 2 | Every loop has a fixed upper bound a tool can prove | **Adopt** (`style.md` section 9) |
 | 3 | No dynamic allocation after initialization | **Deviate** for general code (all heap through `mem.c`); adopt for safety-critical targets |
 | 4 | A function fits on one printed page (~60 lines) | **Adopt** as a warning (linter L028) |
-| 5 | At least two assertions per function on average; assertions are side-effect free and trigger explicit recovery | **Adapt**: run-time `CHECK`s plus debug `ASSERT_ENTRY`/`ASSERT_EXIT` |
+| 5 | At least two assertions per function on average; assertions are side-effect free and trigger explicit recovery | **Adapt**: debug-build `REQUIRE`/`ENSURE`/`INVARIANT`/`ASSERT`, each backed by a run-time `if` check |
 | 6 | Declare data at the smallest possible scope | **Adapt**: smallest *function or module* scope; variables at the top of the function (house rule) |
 | 7 | Check every non-void return value; check every parameter inside the function | **Adopt** |
 | 8 | Preprocessor limited to includes and simple macros; no token pasting, no variadic macros, minimal conditional compilation | **Deviate** on macros (house likes them, with hygiene rules); adopt on conditional compilation |
@@ -178,6 +179,7 @@ a house variation (explained); **Deviate** = knowingly not followed (see
 | ERR30-C | Zero `errno` before calls that set it; read it only after a failure indicator | Adopt |
 | ERR32-C | Don't rely on indeterminate `errno` values | Adopt |
 | ERR33-C | Detect and handle standard library errors | Adopt |
+| ERR34-C (wiki) | Detect errors when converting a string to a number (`atoi` cannot) | Adopt (`atoi` family banned; `strtol` pattern) |
 
 ### Concurrency (CON)
 CON30-C .. CON41-C concern C11 threads and atomics: **N/A** in C90.
@@ -191,7 +193,7 @@ variable loops).
 | MSC30-C | Don't use `rand` | Adopt (banned) |
 | MSC32-C | Seed pseudorandom generators properly | Adopt |
 | MSC33-C | Don't pass invalid data to `asctime` | Adopt (prefer `strftime`) |
-| MSC37-C | Control must not reach the end of a non-void function | Adopt (single `FUNCTION_EXIT`) |
+| MSC37-C | Control must not reach the end of a non-void function | Adopt (single `FUNCTION_LEAVE`) |
 | MSC38-C | Don't treat a library name that may be a macro as an object | Adopt |
 | MSC39-C | Don't `va_arg` a `va_list` with an indeterminate value | Adopt |
 | MSC40-C | Don't violate constraints | Adopt |
@@ -304,17 +306,17 @@ C90 only.
 | 14.1 | R | No floating loop counters | Adopt |
 | 14.2 | R | Well-formed `for` loops | Adopt |
 | 14.3 | R | No invariant controlling expressions | Adopt (except `while (0)` in macros) |
-| 14.4 | R | Controlling expressions essentially Boolean | Adopt (`p != NULL`, not `p`) |
-| 15.1 | A | No `goto` | **Deviate** (forward to `cleanup` only) |
+| 14.4 | R | Controlling expressions essentially Boolean | Adopt (`!IS_NULL (p)`, not `p`) |
+| 15.1 | A | No `goto` | **Deviate** (forward to `leave` only) |
 | 15.2 | R | `goto` only forward, same function | Adopt |
 | 15.3 | R | `goto` label in the same or an enclosing block | Adopt |
-| 15.4 | A | At most one `break`/`goto` to leave a loop | Adapt: one `break`; `CHECK`/`CALL` inside loops may also jump to `cleanup` |
+| 15.4 | A | At most one `break`/`goto` to leave a loop | Adapt: one `break`; `LEAVE`/`LEAVE_RESULT` inside loops may also jump to `leave` |
 | 15.5 | A | Single point of exit at the end | Adopt (house rule) |
 | 15.6 | R | Bodies of loops and selections are compound statements | Adopt |
 | 15.7 | R | `if ... else if` ends with `else` | Adopt |
 | 16.1 | R | Well-formed `switch` | Adopt |
 | 16.2 | R | `case`/`default` only directly in the switch body | Adopt |
-| 16.3 | R | Unconditional `break` ends every clause | Adopt |
+| 16.3 | R | Unconditional `break` ends every clause | **Deviate** only in that a clause may end in `LEAVE`/`LEAVE_RESULT` instead (`style.md` section 12) |
 | 16.4 | R | Every `switch` has `default` | Adopt (linter L029) |
 | 16.5 | R | `default` is first or last | Adopt (last) |
 | 16.6 | R | At least two clauses | Adopt |
@@ -358,7 +360,7 @@ C90 only.
 | 21.5 | R | No `<signal.h>` | Adapt: platform module only |
 | 21.6 | R | No standard I/O functions | **Deviate** for hosted programs (rules in `strings-and-io.md`) |
 | 21.7 | R | No `atof`, `atoi`, `atol` (`atoll`) | Adopt |
-| 21.8 | R | No `abort`, `exit`, `getenv`, `system` | Adapt: `system` banned; `abort`/`exit` only in `main`/application; `getenv` with copies |
+| 21.8 | R | No `abort`, `exit`, `system` | Adapt: `system` banned; `abort`/`exit` only in `main`/application |
 | 21.9 | R | No `bsearch`, `qsort` | Adapt: allowed with correct comparators |
 | 21.10 | R | No time and date functions | Adapt: allowed with the `library.md` rules |
 | 21.11 | R | No `<tgmath.h>` | C99 only |

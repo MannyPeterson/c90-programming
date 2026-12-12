@@ -40,11 +40,11 @@ formats output, or touches files and streams.
 | Function | Status | Reason / safe use |
 |---|---|---|
 | `strlen` | allowed | Argument must be terminated within its object |
-| `memcpy` | allowed | Non-overlapping regions, size checked against destination (MISRA 21.15) |
+| `memcpy` | allowed | Non-overlapping regions (MISRA 19.1), size checked against the destination (MISRA 21.18) |
 | `memmove` | allowed | Use whenever regions may overlap |
 | `memset` | allowed | Size from the destination object; see `memory-and-pointers.md` for wiping secrets |
 | `memcmp` | allowed | Not for strings (MISRA 21.14), not for structs (padding) |
-| `memchr`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk` | allowed | Returned pointers point into the *argument*; `strchr` returns `char *` from a `const char *`: never write through it (MISRA 21.19 spirit) |
+| `memchr`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk` | allowed | Returned pointers point into the *argument*; `strchr` returns `char *` from a `const char *`: never write through it (CERT EXP40-C) |
 | `strcmp`, `strncmp` | allowed | Terminated arguments |
 | `strcoll`, `strxfrm` | avoid | Locale-dependent |
 | `strncpy` | restricted | Does not terminate when the source is too long; pads the rest with zeros. Prefer pattern 3.1 |
@@ -63,20 +63,36 @@ formats output, or touches files and streams.
 ```c
 /* Copy src into dst (capacity bytes, including the NUL). Fails with
  * RESULT_ERR_LIMIT if src does not fit; dst is then an empty string. */
+
 result_t text_copy(const char *src, char *dst, size_t capacity) {
   FUNCTION_ENTER;
+
+
   size_t len = 0u;
 
-  CHECK_NULL(src);
-  CHECK_NULL(dst);
-  CHECK(capacity > 0u, RESULT_ERR_RANGE);
+
+  REQUIRE (!IS_NULL (src));
+  REQUIRE (!IS_NULL (dst));
+
+  if (IS_NULL (src) || IS_NULL (dst)) {
+    LEAVE (RESULT_ERR_NULL);
+  }
+
+  if (capacity == 0u) {
+    LEAVE (RESULT_ERR_RANGE);
+  }
+
   dst[0] = '\0';
-  len = strlen(src);
-  CHECK(len < capacity, RESULT_ERR_LIMIT);
-  (void)memcpy(dst, src, len + 1u);
-  SUCCEED();
-cleanup:
-  FUNCTION_EXIT;
+  len    = strlen (src);
+
+  if (len >= capacity) {
+    LEAVE (RESULT_ERR_LIMIT);
+  }
+
+  (void) memcpy (dst, src, len + 1u);
+  LEAVE (RESULT_OK);
+leave:
+  FUNCTION_LEAVE;
 }
 ```
 (If `src` may point into `dst`, use `memmove`.)
@@ -86,21 +102,36 @@ cleanup:
 ```c
 /* dst holds *dst_len characters plus a NUL in capacity bytes. */
 result_t text_append(char *dst, size_t capacity, size_t *dst_len,
-                     const char *src) {
+  const char *src) {
   FUNCTION_ENTER;
+
+
   size_t add = 0u;
 
-  CHECK_NULL(dst);
-  CHECK_NULL(dst_len);
-  CHECK_NULL(src);
-  CHECK(*dst_len < capacity, RESULT_ERR_STATE);
-  add = strlen(src);
-  CHECK(add < capacity - *dst_len, RESULT_ERR_LIMIT);
-  (void)memmove(dst + *dst_len, src, add + 1u);
+
+  REQUIRE (!IS_NULL (dst));
+  REQUIRE (!IS_NULL (dst_len));
+  REQUIRE (!IS_NULL (src));
+
+  if (IS_NULL (dst) || IS_NULL (dst_len) || IS_NULL (src)) {
+    LEAVE (RESULT_ERR_NULL);
+  }
+
+  if (*dst_len >= capacity) {
+    LEAVE (RESULT_ERR_STATE);
+  }
+
+  add = strlen (src);
+
+  if (add >= capacity - *dst_len) {
+    LEAVE (RESULT_ERR_LIMIT);
+  }
+
+  (void) memmove (&dst[*dst_len], src, add + 1u);
   *dst_len += add;
-  SUCCEED();
-cleanup:
-  FUNCTION_EXIT;
+  LEAVE (RESULT_OK);
+leave:
+  FUNCTION_LEAVE;
 }
 ```
 
@@ -121,7 +152,7 @@ absent, reject (or copy `field_size` bytes into a buffer of `field_size +
   STR37-C, MISRA 21.13) [chrsgnext].
 * Their results depend on the locale (C90 7.3). For protocols, file
   formats and identifiers, test explicit ranges instead:
-  `(c >= '0' && c <= '9')` is portable everywhere; letter ranges are
+  `((c >= '0') && (c <= '9'))` is portable everywhere; letter ranges are
   **not** portable to EBCDIC (letters are not contiguous). Use a
   `switch` or a lookup string: `memchr("abcdefABCDEF", c, 12u)`.
 * Digit value: `c - '0'` is portable (digits are contiguous in every C
@@ -142,8 +173,9 @@ absent, reject (or copy `field_size` bytes into a buffer of `field_size +
     without a final newline;
   * a line may contain `'\0'` bytes; `strlen` then stops early. Treat
     such input as malformed if the format forbids it.
-* Removing the newline: `p = strchr(buf, '\n'); if (p != NULL) { *p =
-  '\0'; }` (never `buf[strlen(buf) - 1]` on an empty string).
+* Removing the newline: find it with `strchr (buf, '\n')` and overwrite
+  it with `'\0'` when the result is not `NULL`. Never write
+  `buf[strlen (buf) - 1u]`: on an empty string the index wraps.
 * Reading characters: `int c = getc(stream);` and compare with `EOF`
   before converting to `char` (CERT FIO34-C) [chreof]. On a platform where
   `int` and `char` have the same size, a valid character can equal `EOF`;
@@ -194,7 +226,7 @@ absent, reject (or copy `field_size` bytes into a buffer of `field_size +
 * `fsetpos` only with a value from `fgetpos` on the same stream (CERT
   FIO44-C).
 * `tmpnam` is banned (race between choosing a name and opening it) (CERT
-  FIO21-C); `tmpfile` location and permissions are implementation-defined.
+  FIO21-C rec.); `tmpfile` location and permissions are implementation-defined.
 * Time-of-check to time-of-use races: checking that a file exists, then
   opening it, is racy (CERT FIO45-C). Open and handle failure instead.
 * `remove`/`rename` results checked; `rename` onto an existing file is

@@ -71,16 +71,22 @@ representations differ. Always:
 
 ```c
 void *block = NULL;
+
+
 ...
-CALL(mem_alloc(sizeof(*sb), &block));
-sb = block;        /* implicit void * -> object pointer conversion */
+res = mem_alloc (sizeof(*sb), &block);
+
+if (!IS_OK (res)) {
+  LEAVE_RESULT (res);
+}
+
+sb    = block;     /* implicit void * -> object pointer conversion */
 block = NULL;
 ```
 
 **Size from the object, not the type**: `sizeof(*sb)` stays right if the
 type of `sb` changes; `sizeof(strbuf_t)` may not. Never `sizeof(sb)`
-(size of the pointer) [sizeofptr] (CERT ARR01-C spirit, TS 17961
-5.38).
+(size of the pointer) [sizeofptr] (CERT ARR01-C rec.).
 
 **Zeroed is not the same as null/zero values.** `mem_alloc_array` (like
 `calloc` and `memset(p, 0, n)`) sets all *bytes* to zero. C90 does not
@@ -102,23 +108,33 @@ and floating members by assignment.
   caller's handle.
 * Sensitive data (keys, passwords) is overwritten before free. A plain
   `memset` before `free` may be removed by the optimizer as a dead store
-  (CERT MSC06-C). In C90 write the zeros through a `volatile unsigned
+  (CERT MSC06-C rec.). In C90 write the zeros through a `volatile unsigned
   char *` loop:
 
 ```c
 static result_t wipe(void *block, size_t size) {
   FUNCTION_ENTER;
-  volatile unsigned char *bytes = NULL;
-  size_t i = 0u;
 
-  CHECK_NULL(block);
-  bytes = (volatile unsigned char *)block;
+
+  volatile unsigned char *bytes = NULL;
+  size_t                  i     = 0u;
+
+
+  REQUIRE (!IS_NULL (block));
+
+  if (IS_NULL (block)) {
+    LEAVE (RESULT_ERR_NULL);
+  }
+
+  bytes = (volatile unsigned char *) block;
+
   for (i = 0u; i < size; i++) {
     bytes[i] = 0u;
   }
-  SUCCEED();
-cleanup:
-  FUNCTION_EXIT;
+
+  LEAVE (RESULT_OK);
+leave:
+  FUNCTION_LEAVE;
 }
 ```
 
@@ -129,7 +145,7 @@ cleanup:
   [invptr].
 * Element count of a true array: `PORT_COUNT_OF(arr)`. **Never** on a
   pointer or on an array parameter: an array parameter is a pointer, so
-  `sizeof` gives the pointer size (MISRA 12.5; CERT ARR01-C). Pass the
+  `sizeof` gives the pointer size (MISRA 12.5; CERT ARR01-C rec.). Pass the
   length as a separate `size_t` parameter.
 * A buffer and its length travel together: `(const uint8_t *data, size_t
   length)`, or a struct holding both.
@@ -153,7 +169,7 @@ cleanup:
   (CERT ARR30-C, ARR37-C). So `p - 1` when `p` is at the start is already
   a bug, as is `end + 1`.
 * Do arithmetic on indexes (`size_t`), check them, and form pointers only
-  at the end: `&buf[i]` after `CHECK(i < len, ...)`.
+  at the end: `&buf[i]` after checking `i < len`.
 * Scaling: `p + n` already multiplies by `sizeof(*p)`. Never add a byte
   count to a non-`char` pointer (CERT ARR39-C).
 * Subtract pointers only within one array (CERT ARR36-C, MISRA 18.2)
@@ -165,6 +181,8 @@ cleanup:
   makes self-append safe by construction instead).
 * MISRA 18.4 (advisory) prefers subscripts to pointer arithmetic: the
   house follows it. `buf[i]` is clearer and easier to check than `*(p+i)`.
+  The exception is `mem.c`'s debug block layout, which must step back
+  from the user pointer to the block header.
 * No more than two levels of pointer in a declaration (MISRA 18.5); use
   typedefs for anything deeper. Power of 10 rule 9 goes further: no more
   than one dereference per expression, no hidden dereferences in macros,
@@ -174,7 +192,7 @@ cleanup:
 
 ## 6. Aliasing and type punning (effective type)
 
-C90 6.3 (as fixed by TC1) lets an object be accessed only through an
+C90 6.3 lets an object be accessed only through an
 lvalue of: a type compatible with its declared type, a qualified version
 of it, the signed/unsigned counterpart, an aggregate/union containing
 one of those, or **a character type**. Everything else is undefined, and

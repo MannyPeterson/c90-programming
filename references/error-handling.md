@@ -33,7 +33,8 @@ House principles (Manny):
 
 `result_t` (`assets/templates/src/result.h`) carries the outcome code and
 the `__FILE__`/`__LINE__` where it was set. `FUNCTION_ENTER` starts every
-function with `RESULT_ERR`; only `SUCCEED()` sets `RESULT_OK`.
+function with `RESULT_ERR`, so a path that forgets to set the result
+reports failure. Success is set in one place: `LEAVE (RESULT_OK)`.
 
 | Code | Use when |
 |---|---|
@@ -54,20 +55,29 @@ already say where.
 
 ## 2. Propagate, translate, or recover
 
-* **Propagate** (most common): `CALL(other(...));` keeps the callee's code
-  *and* its origin file/line, then runs this function's cleanup.
+* **Propagate** (most common): `LEAVE_RESULT (res)` after a failed call
+  keeps the callee's code *and* its origin file and line, then runs this
+  function's leave block.
 * **Translate** when the low-level code would mislead the caller (an
   `RESULT_ERR_IO` from reading a config file means "config unreadable" to
-  the caller; a short read may really mean `RESULT_ERR_FORMAT`):
+  the caller; a short read may really mean `RESULT_ERR_FORMAT`). Call into
+  a second `result_t`, declared at the top, and `LEAVE` with the new code.
+  The formatter splits the initializer over three lines:
 
-  ```c
-  sub = read_header(stream, &header);
-  if (RESULT_FAILED(sub)) {
-    FAIL(RESULT_ERR_FORMAT);
+```c
+  result_t sub = {
+    RESULT_ERR, __FILE__, __LINE__
+  };
+
+  /* ... */
+
+  sub = read_header (stream, &header);
+
+  if (!IS_OK (sub)) {
+    LEAVE (RESULT_ERR_FORMAT);
   }
-  ```
-  `sub` is a second `result_t` declared at the top
-  (`result_t sub = { RESULT_ERR, __FILE__, __LINE__ };`).
+```
+
 * **Recover** when the function can still meet its contract: a bounded
   retry (with a maximum count), a fallback (smaller buffer, default
   value), or skipping a damaged record and counting it. Recovery must be
@@ -83,7 +93,7 @@ contract saying so.
 
 Hold every acquired resource in a local initialized to `NULL` (or a
 sentinel). Transfer ownership by copying the pointer *and* setting the
-local back to `NULL`. The cleanup block releases whatever is still
+local back to `NULL`. The leave block releases whatever is still
 non-NULL, in reverse order of acquisition. See `strbuf_create` in
 `assets/templates/src/strbuf.c`.
 
@@ -95,42 +105,82 @@ hardware, other objects), record how far you got and undo in reverse:
 ```c
 result_t store_commit(store_t *st, const record_t *rec) {
   FUNCTION_ENTER;
-  int done = 0;                 /* number of completed steps */
-  result_t undo = { RESULT_OK, __FILE__, __LINE__ };
 
-  CHECK_NULL(st);
-  CHECK_NULL(rec);
-  CALL(lock_index(st));
+
+  int      done = 0;            /* number of completed steps */
+  result_t undo = {
+    RESULT_OK, __FILE__, __LINE__
+  };
+
+
+  REQUIRE (!IS_NULL (st));
+  REQUIRE (!IS_NULL (rec));
+
+  if (IS_NULL (st) || IS_NULL (rec)) {
+    LEAVE (RESULT_ERR_NULL);
+  }
+
+  res = lock_index (st);
+
+  if (!IS_OK (res)) {
+    LEAVE_RESULT (res);
+  }
+
   done = 1;
-  CALL(reserve_slot(st, rec->key));
+  res  = reserve_slot (st, rec->key);
+
+  if (!IS_OK (res)) {
+    LEAVE_RESULT (res);
+  }
+
   done = 2;
-  CALL(write_body(st, rec));
+  res  = write_body (st, rec);
+
+  if (!IS_OK (res)) {
+    LEAVE_RESULT (res);
+  }
+
   done = 3;
-  CALL(update_index(st, rec->key));
+  res  = update_index (st, rec->key);
+
+  if (!IS_OK (res)) {
+    LEAVE_RESULT (res);
+  }
+
   done = 4;
-  CALL(unlock_index(st));
-  done = 5;
-  SUCCEED();
-cleanup:
-  if (RESULT_FAILED(res)) {
-    /* Undo in reverse. Each undo runs even if a later one failed; the
-     * first undo failure is kept in 'undo' for the log, but the caller
-     * gets the original error in 'res'. */
+  res  = unlock_index (st);
+
+  if (!IS_OK (res)) {
+    LEAVE_RESULT (res);
+  }
+
+  LEAVE (RESULT_OK);
+leave:
+
+  if (!IS_OK (res)) {
+    /* Undo in reverse. Every undo runs even if an earlier one failed,
+     * and the caller gets the original error in 'res'. restore_index is
+     * the only undo that can fail; its result goes to 'undo' so the
+     * module can count or log it. */
     if (done >= 4) {
-      undo = restore_index(st, rec->key);
+      undo = restore_index (st, rec->key);
     }
+
     if (done >= 3) {
-      (void)erase_body(st, rec->key);
+      (void) erase_body (st, rec->key);
     }
+
     if (done >= 2) {
-      (void)release_slot(st, rec->key);
+      (void) release_slot (st, rec->key);
     }
-    if (done >= 1 && done < 5) {
-      (void)unlock_index(st);
+
+    if (done >= 1) {
+      (void) unlock_index (st);
     }
   }
-  (void)undo;
-  FUNCTION_EXIT;
+
+  (void) undo;
+  FUNCTION_LEAVE;
 }
 ```
 
@@ -193,7 +243,8 @@ like:
 | `remove`, `rename` | non-zero | `rename` onto an existing file is implementation-defined |
 | `strtol`, `strtoul`, `strtod` | see section 7 | |
 | `time`, `clock`, `mktime` | `(time_t)-1`, `(clock_t)-1`, `(time_t)-1` | |
-| `localtime`, `gmtime` | (C90 says nothing; implementations return `NULL`) | Check for `NULL` anyway; copy the struct at once |
+| `gmtime` | `NULL` if UTC is not available | Copy the struct at once; the next call overwrites it |
+| `localtime` | (C90 gives none; implementations return `NULL`) | Check for `NULL` anyway; copy the struct at once |
 | `signal` | `SIG_ERR` | |
 | `getenv` | `NULL` = not set | The string may be overwritten by the next call; copy it |
 | `setlocale` | `NULL` | |
@@ -224,33 +275,57 @@ MISRA 22.8-22.10) [inverrno]:
 ## 7. Parsing numbers safely
 
 `atoi` and friends are banned: no error detection, undefined on overflow
-(CERT ERR34-C, MISRA 21.7). Full `strtol` pattern:
+(CERT ERR34-C wiki, MISRA 21.7). Full `strtol` pattern:
 
 ```c
 #include <errno.h>
-#include <limits.h>
 #include <stdlib.h>
 
 result_t parse_int32(const char *text, int32_t *value_out) {
   FUNCTION_ENTER;
-  char *end = NULL;
-  long value = 0L;
 
-  CHECK_NULL(text);
-  CHECK_NULL(value_out);
+
+  char *end   = NULL;
+  long  value = 0L;
+
+
+  REQUIRE (!IS_NULL (text));
+  REQUIRE (!IS_NULL (value_out));
+
+  if (IS_NULL (text) || IS_NULL (value_out)) {
+    LEAVE (RESULT_ERR_NULL);
+  }
+
   *value_out = 0;
-  CHECK(text[0] != '\0', RESULT_ERR_FORMAT);
+
+  if (text[0] == '\0') {
+    LEAVE (RESULT_ERR_FORMAT);
+  }
+
   errno = 0;
-  value = strtol(text, &end, 10);
-  CHECK(end != text, RESULT_ERR_FORMAT);        /* no digits at all */
-  CHECK(*end == '\0', RESULT_ERR_FORMAT);       /* trailing junk */
-  CHECK(errno != ERANGE, RESULT_ERR_RANGE);     /* outside long */
-  CHECK(value >= -2147483647L - 1L && value <= 2147483647L,
-        RESULT_ERR_RANGE);                      /* outside int32_t */
-  *value_out = (int32_t)value;
-  SUCCEED();
-cleanup:
-  FUNCTION_EXIT;
+  value = strtol (text, &end, 10);
+
+  if (end == text) { /* no digits at all */
+    LEAVE (RESULT_ERR_FORMAT);
+  }
+
+  if (*end != '\0') { /* trailing junk */
+    LEAVE (RESULT_ERR_FORMAT);
+  }
+
+  if (errno == ERANGE) { /* outside long */
+    LEAVE (RESULT_ERR_RANGE);
+  }
+
+  /* outside int32_t */
+  if ((value < -2147483647L - 1L) || (value > 2147483647L)) {
+    LEAVE (RESULT_ERR_RANGE);
+  }
+
+  *value_out = (int32_t) value;
+  LEAVE (RESULT_OK);
+leave:
+  FUNCTION_LEAVE;
 }
 ```
 
@@ -270,17 +345,19 @@ Notes:
 
 | Situation | Use | Why |
 |---|---|---|
-| Public function gets a NULL or out-of-range argument | `CHECK_NULL` / `CHECK` | Callers make mistakes in production too; must not crash |
-| Input from a file, network, user, other process | `CHECK` (plus full validation) | External data is hostile (MISRA Dir 4.14) |
-| Allocation, I/O, library failure | `CHECK` / `CALL` | Happens in production |
-| An internal invariant of a module (e.g. `length < capacity`) | `ASSERT_ENTRY` / `ASSERT_EXIT` | A broken invariant is a bug in this module; loud in debug |
-| A static function's precondition that every caller in the module guarantees | `ASSERT` **and** `CHECK` | Cheap belt and braces; the `CHECK` keeps release safe |
+| Public function gets a NULL or out-of-range argument | `REQUIRE` **and** an `if` that `LEAVE`s | The contract is loud in debug; the `if` keeps release from crashing |
+| Input from a file, network, user, other process | `if` checks (full validation), no contract | External data is hostile, not a programmer error (MISRA Dir 4.14) |
+| Allocation, I/O, library failure | `if` + `LEAVE`/`LEAVE_RESULT`, no contract | Happens in production |
+| An object's invariant (e.g. `length < capacity`) | `REQUIRE` on entry, `INVARIANT` after changes, `ENSURE` on exit | A broken invariant is a bug in this module; loud in debug |
+| What the function promises its caller | `ENSURE` in `leave` | Catches a broken promise where it is made |
+| A path that cannot happen (`default` after full validation) | `UNREACHABLE()` then `LEAVE (RESULT_ERR_STATE)` | Loud in debug, safe in release |
+| Any other internal assumption | `ASSERT`, backed by an `if` when it can fail at run time | |
 | Something that can only be wrong at compile time (type sizes) | `PORT_STATIC_ASSERT` | Costs nothing at run time |
 
 Power of 10 rule 5 asks for at least two assertions per function on
-average. In this code base the `CHECK`s at the top of each function count
-as the run-time half; add `ASSERT_ENTRY`/`ASSERT_EXIT` for invariants and
-postconditions wherever they exist.
+average. In this code base every function `REQUIRE`s its preconditions,
+backed by `if` checks, and adds `ENSURE` and `INVARIANT` wherever it
+changes state or promises something.
 
 ## 9. Reporting errors to people
 

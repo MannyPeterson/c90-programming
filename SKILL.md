@@ -40,23 +40,38 @@ Language:
 * No reserved identifiers (`_x` at file scope, `__x`, `_X` anywhere).
 
 Layout:
-* **2 spaces, never tabs. Opening brace always on the same line**
-  (functions too). `} else {`. Braces on every `if`/`else`/`for`/`while`/
-  `do` body. 80 columns.
+* Layout is whatever `assets/uncrustify.cfg` produces: format with
+  `scripts/c90format.sh`. In short: **2 spaces, never tabs; opening brace
+  always on the same line** (functions too); `} else {`; braces on every
+  body and every `case`; a space before call parentheses
+  (`mem_alloc (n, &p)`) but not in definitions or `sizeof(x)`;
+  `return (x);`; `(void) f ()` with a space after casts; consecutive
+  declarations and assignments aligned on `=`; a blank line around every
+  `if`. 80 columns.
 
 Structure (every function):
 * Returns `result_t` (exceptions: `main`, standard-library-fixed callback
   signatures, test case functions).
 * `FUNCTION_ENTER;` first (sets `res` to an **error**), then every local
-  declared **and initialized**, then validate **every** parameter with
-  `CHECK_NULL`/`CHECK`, set outputs to safe values, do the work leaving
-  only via `CHECK`/`CALL`/`FAIL`, publish outputs, `SUCCEED();`,
-  `cleanup:` that releases everything still owned in reverse order,
-  `ASSERT_EXIT(...)`, `FUNCTION_EXIT;` as the single exit.
+  declared **and initialized**, then validate **every** parameter:
+  `REQUIRE (...)` the contract, then an explicit `if` that
+  `LEAVE (RESULT_ERR_...)`s. Set outputs to safe values. Check every
+  call: `res = f (...);`, then `if (!IS_OK (res))` with
+  `LEAVE_RESULT (res);` inside. Publish
+  outputs, `LEAVE (RESULT_OK);`, then `leave:` releases everything still
+  owned in reverse order, `ENSURE (...)`, and `FUNCTION_LEAVE;` is the one
+  real `return`.
+* **Every decision is a visible `if`.** `LEAVE (code)` and
+  `LEAVE_RESULT (r)` only set `res` and `goto leave`; no macro hides a
+  condition. Conditions use `IS_OK (r)` and `IS_NULL (p)`.
+* Contracts: `REQUIRE`, `ENSURE`, `INVARIANT`, `ASSERT`, `UNREACHABLE()`,
+  active in `BUILD_DEBUG` only; each one that can fail at run time is
+  backed by an `if` so release builds stay safe.
 * Inputs before outputs. Objects produced for the caller come out
   through double pointers (`thing_out`); caller-owned scalar outputs
   through single pointers.
-* `goto` only forward to `cleanup`. No recursion. Every loop bounded.
+* `goto` only forward to `leave`, and only inside `LEAVE`/`LEAVE_RESULT`
+  (never written by hand). No recursion. Every loop bounded.
   Every `switch` has `default`. No `exit`/`abort` in library code.
 
 Naming:
@@ -100,8 +115,10 @@ Safety:
 5. **Write brutal tests** (`references/testing.md`): NULLs, boundaries,
    limits with unchanged state after failure, aliasing, every allocation
    failure via fault injection, malformed input, a seeded differential
-   fuzz test, leak checks.
-6. **Verify** when files can be run: `scripts/c90check.sh -I src -I tests
+   fuzz test, leak checks. Calls that break a contract on purpose go
+   through `EXPECT_VIOLATION`.
+6. **Format** with `scripts/c90format.sh` (or write it formatted).
+   **Verify** when files can be run: `scripts/c90check.sh -I src -I tests
    src/*.[ch] tests/*.[ch]` must pass; build and run the tests in debug,
    release and sanitizer modes (`make`, `make release`, `make check`).
    Fix everything; don't silence warnings with casts.
@@ -151,20 +168,29 @@ Follow `references/review.md` exactly:
 
 * `assets/templates/src/`: `port.h` (stdint + limits + static assert +
   platform assumptions), `build.h` (DEBUG/RELEASE), `result.h`
-  (`result_t` and the `FUNCTION_ENTER`/`CHECK`/`CALL`/`FAIL`/`SUCCEED`/
-  `FUNCTION_EXIT` macros), `debug.h/.c` (entry/exit assertions with a
-  test hook), `mem.h/.c` (checked allocation, debug guard bytes,
-  poisoning, leak counting, fault injection), `strbuf.h/.c` (complete
-  example module).
-* `assets/templates/tests/`: `test.h/.c` (harness, PRNG), `test_strbuf.c`
+  (`result_t`, `FUNCTION_ENTER`, `LEAVE`, `LEAVE_RESULT`, `FUNCTION_LEAVE`,
+  `IS_OK`, `IS_NULL`), `debug.h/.c` (`REQUIRE`/`ENSURE`/`INVARIANT`/
+  `ASSERT`/`UNREACHABLE()` with a replaceable failure handler), `mem.h/.c`
+  (checked allocation, debug guard bytes, poisoning, leak counting, fault
+  injection), `strbuf.h/.c` (complete example module). `result.h`,
+  `debug.h` and `test.h` stop the build with `#error` if another header
+  already defines one of their short macro names.
+* `assets/templates/tests/`: `test.h/.c` (harness with
+  `EXPECT_VIOLATION` for deliberate contract breaks, PRNG), `test_strbuf.c`
   (example of brutal tests: NULLs, limits, aliasing, every allocation
   failure, overrun detection, differential fuzzing).
 * `assets/templates/Makefile`: POSIX make; `make`, `make release`,
-  `make check` (ASan+UBSan), `make valgrind`, `make clean`.
-* `scripts/c90check.sh`: strict C90 compile (gcc + clang, both modes) +
-  `c90lint.py` + cppcheck.
+  `make check` (ASan+UBSan, debug and release), `make valgrind`,
+  `make clean`.
+* `scripts/c90check.sh`: strict C90 compile (gcc + clang, both modes,
+  warnings are errors) + `c90lint.py` + cppcheck + the Uncrustify layout
+  check.
 * `scripts/c90lint.py`: house style and C90 checks compilers miss (rule
   list in `references/build-and-tools.md`).
+* `scripts/c90format.sh`: formats files with `assets/uncrustify.cfg`
+  (Manny's Uncrustify 0.82.0 configuration); `--check` lists files that
+  are not formatted. `c90check.sh` runs the check when `uncrustify` is
+  installed.
 
 All templates compile with `-std=c90 -pedantic-errors` and the full
 warning set under gcc and clang with zero warnings, and their tests pass

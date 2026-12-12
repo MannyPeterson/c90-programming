@@ -1,22 +1,31 @@
 #!/bin/sh
 # c90check.sh - run every available automatic check over C sources.
 #
-#   c90check.sh [-I DIR]... [-D MACRO]... [--profile language] FILE...
+#   c90check.sh [-I DIR]... [-D MACRO]... [--profile language]
+#               [--allow-heap] FILE...
+#
+#   --profile language  C90 and safety checks only (other people's code)
+#   --allow-heap        pass to c90lint: allow malloc/free in these files
 #
 # 1. Compiles each .c file with every compiler found (gcc, clang, cc) in
 #    strict C90 mode with the full warning set, in both BUILD_DEBUG and
 #    BUILD_RELEASE modes (syntax and semantics only, no linking).
 # 2. Runs c90lint.py (house style + C90 checks) over all files.
 # 3. Runs cppcheck when it is installed.
+# 4. In the house profile, checks layout against assets/uncrustify.cfg
+#    with uncrustify when it is installed (c90format.sh --check).
 #
-# Exit status 0 only when no compiler error, no lint error and no
-# cppcheck error occurred. Warnings are printed but do not fail.
+# Exit status 0 only when no compiler printed a diagnostic (warnings are
+# errors), c90lint reported no error, cppcheck reported no error, warning
+# or portability finding, and (house profile) the layout check passed.
+# Lint warnings and notes are printed but do not fail.
 
 here=$(cd "$(dirname "$0")" && pwd)
 incs=""
 defs=""
 lintopts=""
 files=""
+profile="house"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -24,18 +33,18 @@ while [ $# -gt 0 ]; do
     -I*) incs="$incs $1"; lintopts="$lintopts $1"; shift ;;
     -D) defs="$defs -D$2"; shift 2 ;;
     -D*) defs="$defs $1"; shift ;;
-    --profile) lintopts="$lintopts --profile $2"; shift 2 ;;
+    --profile) lintopts="$lintopts --profile $2"; profile="$2"; shift 2 ;;
     --allow-heap) lintopts="$lintopts --allow-heap"; shift ;;
     *) files="$files $1"; shift ;;
   esac
 done
 
 if [ -z "$files" ]; then
-  echo "usage: c90check.sh [-I DIR]... [-D MACRO]... FILE..." >&2
+  echo "usage: c90check.sh [-I DIR]... [-D MACRO]... [--profile language] [--allow-heap] FILE..." >&2
   exit 2
 fi
 
-std="-std=c90 -pedantic-errors"
+std="-std=c90 -pedantic-errors -Werror"
 warn="-Wall -Wextra -Wshadow -Wconversion -Wsign-conversion \
 -Wstrict-prototypes -Wmissing-prototypes -Wold-style-definition \
 -Wdeclaration-after-statement -Wcast-qual -Wcast-align -Wwrite-strings \
@@ -77,14 +86,16 @@ python3 "$here/c90lint.py" $lintopts $files || status=1
 
 echo "== cppcheck"
 if command -v cppcheck >/dev/null 2>&1; then
-  # variableScope and unreadVariable conflict with the house rule
-  # "declare and initialize everything at the top of the function";
+  # variableScope, unreadVariable and redundantInitialization conflict
+  # with the house rule "declare and initialize everything at the top of
+  # the function";
   # unusedStructMember fires on alignment unions. Style findings are
   # printed as advice; errors, warnings and portability findings fail.
   # shellcheck disable=SC2086
   out=$(cppcheck --std=c89 --enable=warning,style,portability,performance \
     --suppress=variableScope --suppress=unreadVariable \
-    --suppress=unusedStructMember --suppress=missingIncludeSystem \
+    --suppress=unusedStructMember --suppress=redundantInitialization \
+    --suppress=missingIncludeSystem \
     --inline-suppr -q $incs $defs $files 2>&1)
   [ -n "$out" ] && echo "$out"
   if echo "$out" | grep -Eq ': (error|warning|portability):'; then
@@ -92,6 +103,16 @@ if command -v cppcheck >/dev/null 2>&1; then
   fi
 else
   echo "(cppcheck not installed; pip install cppcheck, or your package manager)"
+fi
+
+echo "== uncrustify layout"
+if [ "$profile" != "house" ]; then
+  echo "(skipped: --profile $profile)"
+elif command -v "${UNCRUSTIFY:-uncrustify}" >/dev/null 2>&1; then
+  # shellcheck disable=SC2086
+  sh "$here/c90format.sh" --check $files || status=1
+else
+  echo "(uncrustify not installed; see c90format.sh for how to install)"
 fi
 
 if [ $status -eq 0 ]; then

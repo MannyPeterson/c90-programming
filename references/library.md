@@ -25,7 +25,7 @@ General rules for every library call (MISRA Dir 4.11, CERT ERR33-C):
 | `div`, `ldiv` | allowed | Truncate toward zero (defined in C90, unlike `/` on negatives); undefined if the quotient overflows |
 | `qsort` | allowed | Comparator returns `<0`, `0`, `>0` consistently, never subtracts (`a - b` overflows): use `(a > b) - (a < b)`. Not stable: add a tie-break. Comparator signature is fixed (`int (*)(const void *, const void *)`), the allowed exception to returning `result_t` |
 | `bsearch` | allowed | Array must be sorted by the same comparator; result may be any equal element |
-| `rand`, `srand` | banned | Weak, implementation-specific (CERT MSC30-C, MSC32-C). Use a documented generator (xorshift in the test harness) for non-security uses; security needs a platform CSPRNG in the platform module |
+| `rand`, `srand` | banned | Weak, implementation-specific (CERT MSC30-C, MSC32-C). Use a documented generator (`test_random`, an xorshift32, in the test harness) for non-security uses; security needs a platform CSPRNG in the platform module |
 | `exit`, `abort` | not in library code | Only `main`/application may decide to stop (house rule; MISRA 21.8). `abort` skips `atexit` handlers and may not flush streams |
 | `atexit` | application only | Handlers must return normally (CERT ENV32-C); at least 32 are guaranteed |
 | `getenv` | allowed with care | May return `NULL`; string may be overwritten by the next call (CERT ENV34-C); copy immediately; never modify it (ENV30-C) |
@@ -88,9 +88,9 @@ function that forwards to `vfprintf`) with:
 
 ## `<setjmp.h>`
 
-Banned (MISRA 21.4). `longjmp` skips every cleanup block between the
+Banned (MISRA 21.4). `longjmp` skips every leave block between the
 jump and the target, leaks resources, and leaves non-`volatile` locals
-indeterminate. The house error model (`result_t` + `goto cleanup`) does
+indeterminate. The house error model (`result_t` + `goto leave`) does
 the same job safely.
 
 ## `<locale.h>`
@@ -120,8 +120,8 @@ functions.
 
 ## `<assert.h>`
 
-Not used. `debug.h` provides `ASSERT`/`ASSERT_ENTRY`/`ASSERT_EXIT` with
-house reporting and a test hook. Standard `assert` is controlled by
+Not used. `debug.h` provides `REQUIRE`, `ENSURE`, `INVARIANT`, `ASSERT`
+and `UNREACHABLE()` with house reporting and a test hook. Standard `assert` is controlled by
 `NDEBUG`, which the house does not use, and its failure behavior is
 implementation-defined.
 
